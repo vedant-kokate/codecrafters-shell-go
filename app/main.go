@@ -267,7 +267,7 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 			}
 		}
 	case "jobs":
-		listJobs(stdout)
+		reapJobs(stdout, true)
 	case "pwd":
 		dir, err := os.Getwd()
 		if err != nil {
@@ -299,7 +299,7 @@ func main() {
 	reader := bufio.NewReader(os.Stdin)
 
 	for {
-		reapJobs(os.Stdout) // report background jobs that finished since the last prompt
+		reapJobs(os.Stdout, false) // report background jobs that finished since the last prompt
 		fmt.Print("$ ")
 
 		input, err := readLine(reader)

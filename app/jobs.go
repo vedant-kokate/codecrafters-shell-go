@@ -57,37 +57,33 @@ func (j *job) hasExited() bool {
 }
 
 // reapJobs prints a Done line for each background job that has finished,
-// then removes those jobs from the table, so each is reported exactly once:
+// then removes those jobs from the table, so each is reported exactly once.
+// With showRunning (the jobs builtin), jobs still running are listed too, in
+// the same pass. Lines follow bash's format, oldest job first, with the
+// status padded to 24 characters and markers worked out over the whole table
+// before anything is removed:
 //
-//	[1]-  Done                    sleep 5
+//	[1]   Running                 sleep 500 &
+//	[2]-  Done                    cat /tmp/fifo
+//	[3]+  Running                 cat /tmp/other_fifo &
 //
-// Markers are worked out over the table as it was before the removal. The
-// shell calls this before every prompt and at the start of the jobs builtin.
-func reapJobs(w io.Writer) {
+// The shell calls this before every prompt (Done lines only) and for jobs.
+func reapJobs(w io.Writer, showRunning bool) {
 	var remaining []*job
 	for i, j := range jobs {
+		mark := marker(i, len(jobs))
 		if !j.hasExited() {
+			if showRunning {
+				fmt.Fprintf(w, "[%d]%s  %-24s%s &\n", j.id, mark, "Running", j.command)
+			}
 			remaining = append(remaining, j)
 			continue
 		}
-		fmt.Fprintf(w, "[%d]%s  %-24s%s\n", j.id, marker(i, len(jobs)), "Done", j.command)
+		fmt.Fprintf(w, "[%d]%s  %-24s%s\n", j.id, mark, "Done", j.command)
 		j.cleanup()
 		j.process.Release()
 	}
 	jobs = remaining
-}
-
-// listJobs implements the jobs builtin. After reaping finished jobs, it lists
-// the ones still running, oldest first, in bash's format, with the status
-// padded to 24 characters:
-//
-//	[1]-  Running                 sleep 500 &
-//	[2]+  Running                 cat /path/to/fifo &
-func listJobs(w io.Writer) {
-	reapJobs(w)
-	for i, j := range jobs {
-		fmt.Fprintf(w, "[%d]%s  %-24s%s &\n", j.id, marker(i, len(jobs)), "Running", j.command)
-	}
 }
 
 // startJob starts a program in the background, prints its job number and
