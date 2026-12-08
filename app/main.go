@@ -334,11 +334,21 @@ func main() {
 			closeOut()
 			closeErr()
 		}
-		if background {
-			startJob(fields, stdout, stderr, closeFiles)
+		stages, err := splitPipeline(fields)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			closeFiles()
 			continue
 		}
-		runCommand(fields, stdout, stderr)
+		switch {
+		case len(stages) > 1:
+			runPipeline(stages, stdout, stderr) // "&" is not supported for pipelines yet
+		case background:
+			startJob(fields, stdout, stderr, closeFiles)
+			continue // the job closes the files when it finishes
+		default:
+			runCommand(fields, stdout, stderr)
+		}
 		closeFiles()
 	}
 }
