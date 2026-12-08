@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -18,11 +19,23 @@ func main() {
 			return
 		}
 
-		command := strings.TrimSpace(input)
-		if command == "" {
+		fields := strings.Fields(input)
+		if len(fields) == 0 {
 			continue
 		}
 
-		fmt.Println(command + ": command not found")
+		command := fields[0]
+		switch command {
+		case "exit":
+			code := 0
+			if len(fields) > 1 {
+				if n, err := strconv.Atoi(fields[1]); err == nil {
+					code = n
+				}
+			}
+			os.Exit(code)
+		default:
+			fmt.Println(command + ": command not found")
+		}
 	}
 }
