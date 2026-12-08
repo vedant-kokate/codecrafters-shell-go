@@ -14,6 +14,7 @@ import (
 var builtins = map[string]bool{
 	"echo": true,
 	"exit": true,
+	"pwd":  true,
 	"type": true,
 }
 
@@ -81,6 +82,13 @@ func main() {
 			os.Exit(code)
 		case "echo":
 			fmt.Println(strings.Join(fields[1:], " "))
+		case "pwd":
+			dir, err := os.Getwd()
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "pwd: "+err.Error())
+				continue
+			}
+			fmt.Println(dir)
 		case "type":
 			for _, name := range fields[1:] {
 				if builtins[name] {
