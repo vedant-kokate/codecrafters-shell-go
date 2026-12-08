@@ -24,14 +24,16 @@ var builtins = map[string]bool{
 // separate arguments; text inside single or double quotes is taken literally
 // (each kind of quote is ordinary text inside the other); quoted and unquoted
 // pieces that touch are joined into one argument. Outside quotes, a backslash
-// makes the next character literal and is itself dropped.
+// makes the next character literal and is itself dropped. Inside double
+// quotes, a backslash escapes only " \ $ ` and newline, and is kept otherwise.
 func parseArgs(line string) []string {
 	var args []string
 	var current strings.Builder
-	inArg := false    // true once the current argument has begun, even if empty ('')
-	inSingle := false // true between a pair of single quotes
-	inDouble := false // true between a pair of double quotes
-	escaped := false  // true right after an unquoted backslash
+	inArg := false     // true once the current argument has begun, even if empty ('')
+	inSingle := false  // true between a pair of single quotes
+	inDouble := false  // true between a pair of double quotes
+	escaped := false   // true right after an unquoted backslash
+	dqEscaped := false // true right after a backslash inside double quotes
 
 	for _, r := range line {
 		switch {
@@ -47,9 +49,22 @@ func parseArgs(line string) []string {
 			} else {
 				current.WriteRune(r)
 			}
+		case inDouble && dqEscaped:
+			dqEscaped = false
+			switch r {
+			case '"', '\\', '$', '`':
+				current.WriteRune(r) // the backslash only escapes these
+			case '\n':
+				// backslash-newline is removed entirely
+			default:
+				current.WriteRune('\\') // otherwise the backslash stays
+				current.WriteRune(r)
+			}
 		case inDouble:
 			if r == '"' {
 				inDouble = false
+			} else if r == '\\' {
+				dqEscaped = true
 			} else {
 				current.WriteRune(r)
 			}
