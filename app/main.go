@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -12,6 +13,22 @@ var builtins = map[string]bool{
 	"echo": true,
 	"exit": true,
 	"type": true,
+}
+
+// findExecutable searches the directories in PATH, in order, for an
+// executable file called name and returns its full path.
+func findExecutable(name string) (string, bool) {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err != nil {
+			continue // missing file or missing directory
+		}
+		if info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return path, true
+		}
+	}
+	return "", false
 }
 
 func main() {
@@ -46,6 +63,8 @@ func main() {
 			for _, name := range fields[1:] {
 				if builtins[name] {
 					fmt.Println(name + " is a shell builtin")
+				} else if path, ok := findExecutable(name); ok {
+					fmt.Println(name + " is " + path)
 				} else {
 					fmt.Println(name + ": not found")
 				}
