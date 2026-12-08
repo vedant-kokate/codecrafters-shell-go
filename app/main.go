@@ -183,14 +183,18 @@ var completers = map[string]string{}
 //
 //	complete -C script name...  registers script as the completer for each name
 //	complete -p name...         prints how each name's completion is registered
+//	complete -r name...         removes each name's completer (silently, even if none)
 func runComplete(args []string, stdout, stderr io.Writer) {
 	printMode := false
+	removeMode := false
 	script := ""
 	var names []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "-p":
 			printMode = true
+		case "-r":
+			removeMode = true
 		case "-C":
 			if i+1 >= len(args) {
 				fmt.Fprintln(stderr, "complete: -C: option requires an argument")
@@ -203,6 +207,12 @@ func runComplete(args []string, stdout, stderr io.Writer) {
 		}
 	}
 
+	if removeMode {
+		for _, name := range names {
+			delete(completers, name)
+		}
+		return
+	}
 	if printMode {
 		for _, name := range names {
 			if s, ok := completers[name]; ok {
