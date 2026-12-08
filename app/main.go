@@ -112,43 +112,57 @@ func findExecutable(name string) (string, bool) {
 
 // runExternal runs the program at path and waits for it to finish.
 // args[0] is passed as the program name, exactly as the user typed it.
-func runExternal(path string, args []string, stdout io.Writer) {
+func runExternal(path string, args []string, stdout, stderr io.Writer) {
 	cmd := &exec.Cmd{
 		Path:   path,
 		Args:   args,
 		Stdin:  os.Stdin,
 		Stdout: stdout,
-		Stderr: os.Stderr,
+		Stderr: stderr,
 	}
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
 			// The program could not be started at all.
-			fmt.Fprintln(os.Stderr, args[0]+": "+err.Error())
+			fmt.Fprintln(stderr, args[0]+": "+err.Error())
 		}
 		// A non-zero exit status is the program's own business.
 	}
 }
 
-// extractRedirect removes a "> file" or "1> file" from args and returns the
-// remaining args and the file name ("" when there is no redirect).
-func extractRedirect(args []string) ([]string, string, error) {
-	for i, arg := range args {
-		if arg != ">" && arg != "1>" {
+// redirects holds the files a command's output should go to; "" means the terminal.
+type redirects struct {
+	stdout string // from "> file" or "1> file"
+	stderr string // from "2> file"
+}
+
+// extractRedirects removes every redirect operator and its file name from
+// args, and returns the remaining args and the redirects found.
+func extractRedirects(args []string) ([]string, redirects, error) {
+	var rest []string
+	var r redirects
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg != ">" && arg != "1>" && arg != "2>" {
+			rest = append(rest, arg)
 			continue
 		}
 		if i+1 >= len(args) {
-			return nil, "", errors.New("syntax error: no file name after " + arg)
+			return nil, r, errors.New("syntax error: no file name after " + arg)
 		}
-		rest := append(append([]string{}, args[:i]...), args[i+2:]...)
-		return rest, args[i+1], nil
+		i++
+		if arg == "2>" {
+			r.stderr = args[i]
+		} else {
+			r.stdout = args[i]
+		}
 	}
-	return args, "", nil
+	return rest, r, nil
 }
 
-// runCommand runs one command, sending its standard output to stdout.
-// Error messages always go to the terminal (os.Stderr).
-func runCommand(fields []string, stdout io.Writer) {
+// runCommand runs one command, sending its standard output to stdout and
+// its error messages to stderr.
+func runCommand(fields []string, stdout, stderr io.Writer) {
 	command := fields[0]
 	switch command {
 	case "exit":
@@ -174,15 +188,15 @@ func runCommand(fields []string, stdout io.Writer) {
 		}
 		if err := os.Chdir(target); err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
-				fmt.Fprintln(os.Stderr, "cd: "+dir+": No such file or directory")
+				fmt.Fprintln(stderr, "cd: "+dir+": No such file or directory")
 			} else {
-				fmt.Fprintln(os.Stderr, "cd: "+dir+": "+err.Error())
+				fmt.Fprintln(stderr, "cd: "+dir+": "+err.Error())
 			}
 		}
 	case "pwd":
 		dir, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "pwd: "+err.Error())
+			fmt.Fprintln(stderr, "pwd: "+err.Error())
 			return
 		}
 		fmt.Fprintln(stdout, dir)
@@ -193,16 +207,16 @@ func runCommand(fields []string, stdout io.Writer) {
 			} else if path, ok := findExecutable(name); ok {
 				fmt.Fprintln(stdout, name+" is "+path)
 			} else {
-				fmt.Fprintln(os.Stderr, name+": not found")
+				fmt.Fprintln(stderr, name+": not found")
 			}
 		}
 	default:
 		path, ok := findExecutable(command)
 		if !ok {
-			fmt.Fprintln(os.Stderr, command+": command not found")
+			fmt.Fprintln(stderr, command+": command not found")
 			return
 		}
-		runExternal(path, fields, stdout)
+		runExternal(path, fields, stdout, stderr)
 	}
 }
 
@@ -217,7 +231,7 @@ func main() {
 			return
 		}
 
-		fields, outFile, err := extractRedirect(parseArgs(input))
+		fields, redir, err := extractRedirects(parseArgs(input))
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			continue
@@ -226,18 +240,32 @@ func main() {
 			continue
 		}
 
-		if outFile == "" {
-			runCommand(fields, os.Stdout)
+		stdout, closeOut, ok := openOutput(redir.stdout, os.Stdout)
+		if !ok {
 			continue
 		}
-
-		// Create the file, or empty it if it already exists.
-		f, err := os.Create(outFile)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, outFile+": "+err.Error())
+		stderr, closeErr, ok := openOutput(redir.stderr, os.Stderr)
+		if !ok {
+			closeOut()
 			continue
 		}
-		runCommand(fields, f)
-		f.Close()
+		runCommand(fields, stdout, stderr)
+		closeOut()
+		closeErr()
 	}
+}
+
+// openOutput returns the writer a command should use: the terminal stream
+// when name is "", otherwise the file name, created or emptied. The returned
+// function closes the file. ok is false if the file could not be opened.
+func openOutput(name string, terminal *os.File) (io.Writer, func(), bool) {
+	if name == "" {
+		return terminal, func() {}, true
+	}
+	f, err := os.Create(name)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, name+": "+err.Error())
+		return nil, nil, false
+	}
+	return f, func() { f.Close() }, true
 }
