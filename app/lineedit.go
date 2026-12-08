@@ -27,7 +27,13 @@ func readLine(reader *bufio.Reader) (string, error) {
 	defer restore()
 
 	var buf []rune
-	lastWasTab := false // true when the previous key was also <TAB>
+	lastWasTab := false     // true when the previous key was also <TAB>
+	histPos := len(history) // which history entry is shown; len(history) means the line being typed
+	var draft []rune        // the line being typed, kept while browsing history
+	showLine := func(line []rune) {
+		buf = append([]rune(nil), line...)
+		fmt.Print("\r\x1b[K$ " + string(buf)) // back to the line start, clear it, redraw
+	}
 	for {
 		r, _, err := reader.ReadRune()
 		if err != nil {
@@ -51,10 +57,50 @@ func readLine(reader *bufio.Reader) (string, error) {
 			}
 		case r == '\t':
 			buf = complete(buf, secondTab)
+		case r == 0x1b: // Escape: the start of a key sequence such as an arrow key
+			switch readEscapeSequence(reader) {
+			case 'A': // Up: show the previous history entry
+				if histPos > 0 {
+					if histPos == len(history) {
+						draft = buf
+					}
+					histPos--
+					showLine([]rune(history[histPos]))
+				}
+			case 'B': // Down: show the next entry, or the line being typed after the last
+				if histPos < len(history) {
+					histPos++
+					if histPos == len(history) {
+						showLine(draft)
+					} else {
+						showLine([]rune(history[histPos]))
+					}
+				}
+			}
 		case r >= ' ':
 			buf = append(buf, r)
 			fmt.Print(string(r))
 		}
+	}
+}
+
+// readEscapeSequence reads the rest of a key sequence that began with Escape
+// and returns its final character: 'A' for Up and 'B' for Down, for example
+// (sent as ESC [ A or ESC O A). It returns 0 for a lone Escape or anything else.
+func readEscapeSequence(reader *bufio.Reader) rune {
+	r, _, err := reader.ReadRune()
+	if err != nil || (r != '[' && r != 'O') {
+		return 0
+	}
+	for {
+		r, _, err = reader.ReadRune()
+		if err != nil {
+			return 0
+		}
+		if r >= 0x40 && r <= 0x7e { // the final character ends the sequence
+			return r
+		}
+		// Digits and ';' are parameters, as in ESC [ 3 ~ (Delete): keep reading.
 	}
 }
 
