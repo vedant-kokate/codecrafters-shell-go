@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 )
 
 var builtins = map[string]bool{
+	"cd":   true,
 	"echo": true,
 	"exit": true,
 	"pwd":  true,
@@ -82,6 +84,18 @@ func main() {
 			os.Exit(code)
 		case "echo":
 			fmt.Println(strings.Join(fields[1:], " "))
+		case "cd":
+			if len(fields) < 2 {
+				continue
+			}
+			dir := fields[1]
+			if err := os.Chdir(dir); err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					fmt.Fprintln(os.Stderr, "cd: "+dir+": No such file or directory")
+				} else {
+					fmt.Fprintln(os.Stderr, "cd: "+dir+": "+err.Error())
+				}
+			}
 		case "pwd":
 			dir, err := os.Getwd()
 			if err != nil {
