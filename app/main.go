@@ -31,6 +31,12 @@ var builtins = map[string]bool{
 // pieces that touch are joined into one argument. Outside quotes, a backslash
 // makes the next character literal and is itself dropped. Inside double
 // quotes, a backslash escapes only " \ $ ` and newline, and is kept otherwise.
+//
+// $NAME and ${NAME} are replaced by the variable's value, outside quotes and
+// inside double quotes (not inside single quotes). Outside quotes the value is
+// split at spaces into separate arguments, and an unset or empty variable
+// standing alone adds no argument at all; inside double quotes the value stays
+// one piece of text.
 func parseArgs(line string) []string {
 	var args []string
 	var current strings.Builder
@@ -40,7 +46,18 @@ func parseArgs(line string) []string {
 	escaped := false   // true right after an unquoted backslash
 	dqEscaped := false // true right after a backslash inside double quotes
 
-	for _, r := range line {
+	endArg := func() {
+		if inArg {
+			args = append(args, current.String())
+			current.Reset()
+			inArg = false
+		}
+	}
+	isBlank := func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' }
+
+	runes := []rune(line)
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
 		switch {
 		case escaped:
 			escaped = false
@@ -70,6 +87,9 @@ func parseArgs(line string) []string {
 				inDouble = false
 			} else if r == '\\' {
 				dqEscaped = true
+			} else if name, end, ok := variableAt(runes, i); r == '$' && ok {
+				current.WriteString(lookupVar(name)) // kept as one piece
+				i = end - 1
 			} else {
 				current.WriteRune(r)
 			}
@@ -81,21 +101,75 @@ func parseArgs(line string) []string {
 			inArg = true
 		case r == '\\':
 			escaped = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			if inArg {
-				args = append(args, current.String())
-				current.Reset()
-				inArg = false
+		case isBlank(r):
+			endArg()
+		case r == '$':
+			name, end, ok := variableAt(runes, i)
+			if !ok {
+				current.WriteRune(r) // a "$" not followed by a name is just a "$"
+				inArg = true
+				continue
 			}
+			for _, v := range lookupVar(name) { // spaces in the value split arguments
+				if isBlank(v) {
+					endArg()
+				} else {
+					current.WriteRune(v)
+					inArg = true
+				}
+			}
+			i = end - 1
 		default:
 			current.WriteRune(r)
 			inArg = true
 		}
 	}
-	if inArg {
-		args = append(args, current.String())
-	}
+	endArg()
 	return args
+}
+
+// variableAt looks for a variable reference starting at runes[i], which is
+// "$": either $NAME or ${NAME}. It returns the name and the index just past
+// the reference; ok is false when no valid name follows the "$".
+func variableAt(runes []rune, i int) (name string, end int, ok bool) {
+	if runes[i] != '$' || i+1 >= len(runes) {
+		return "", 0, false
+	}
+	if runes[i+1] == '{' {
+		for j := i + 2; j < len(runes); j++ {
+			if runes[j] == '}' {
+				name = string(runes[i+2 : j])
+				return name, j + 1, isValidName(name)
+			}
+		}
+		return "", 0, false // no closing "}"
+	}
+	j := i + 1
+	for j < len(runes) && isNameChar(runes[j], j == i+1) {
+		j++
+	}
+	if j == i+1 {
+		return "", 0, false
+	}
+	return string(runes[i+1 : j]), j, true
+}
+
+// isNameChar reports whether r can appear in a variable name; a name's first
+// character cannot be a digit.
+func isNameChar(r rune, first bool) bool {
+	if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+		return true
+	}
+	return !first && r >= '0' && r <= '9'
+}
+
+// lookupVar returns a variable's value: one set with declare, or else one
+// from the environment (such as HOME). An unset variable gives "".
+func lookupVar(name string) string {
+	if value, ok := shellVars[name]; ok {
+		return value
+	}
+	return os.Getenv(name)
 }
 
 // findExecutable searches the directories in PATH, in order, for an
@@ -363,8 +437,7 @@ func isValidName(name string) bool {
 		return false
 	}
 	for i, r := range name {
-		isLetter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
-		if !isLetter && (i == 0 || r < '0' || r > '9') {
+		if !isNameChar(r, i == 0) {
 			return false
 		}
 	}
