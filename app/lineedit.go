@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -59,7 +60,9 @@ func readLine(reader *bufio.Reader) (string, error) {
 
 // complete handles <TAB> for the word being typed (the text after the last
 // space). The first word is completed as a command name (a builtin or a
-// program in PATH); later words are completed as file names.
+// program in PATH). Later words use the completer script registered for the
+// command with "complete -C", if there is one, and are otherwise completed as
+// file names.
 //
 // With exactly one match, the rest of it is added, followed by a space (or by
 // "/" for a directory). If several names match and all of them start with
@@ -72,12 +75,16 @@ func complete(buf []rune, secondTab bool) []rune {
 	start := strings.LastIndexAny(line, " \t") + 1
 	word := line[start:]
 	isCommand := start == 0
+	isFile := false // true when matches are paths, which get "/" for directories
 
 	var matches []string
 	if isCommand {
 		matches = commandsWithPrefix(word)
+	} else if script, ok := completers[strings.Fields(line)[0]]; ok {
+		matches = runCompleter(script, line, word)
 	} else {
 		matches = filesWithPrefix(word)
+		isFile = true
 	}
 
 	if len(matches) > 1 {
@@ -91,9 +98,12 @@ func complete(buf []rune, secondTab bool) []rune {
 	if len(matches) > 1 && secondTab {
 		names := make([]string, len(matches))
 		for i, m := range matches {
-			names[i] = m[strings.LastIndex(m, "/")+1:] // list names without their folder
-			if !isCommand && isDir(m) {
-				names[i] += "/"
+			names[i] = m
+			if isFile {
+				names[i] = m[strings.LastIndex(m, "/")+1:] // list names without their folder
+				if isDir(m) {
+					names[i] += "/"
+				}
 			}
 		}
 		fmt.Print("\n" + strings.Join(names, "  ") + "\n$ " + line)
@@ -105,11 +115,43 @@ func complete(buf []rune, secondTab bool) []rune {
 	}
 
 	suffix := matches[0][len(word):] + " "
-	if !isCommand && isDir(matches[0]) {
+	if isFile && isDir(matches[0]) {
 		suffix = matches[0][len(word):] + "/"
 	}
 	fmt.Print(suffix)
 	return append(buf, []rune(suffix)...)
+}
+
+// runCompleter runs a completer script registered with "complete -C" and
+// returns the lines it prints that start with word, sorted and without
+// duplicates. Like bash, it passes the command name, the word being completed
+// and the word before it as arguments, and the whole line in COMP_LINE and
+// the cursor position in COMP_POINT.
+func runCompleter(script, line, word string) []string {
+	words := strings.Fields(line)
+	prev := words[len(words)-1]
+	if word != "" && len(words) > 1 {
+		prev = words[len(words)-2] // the last field is the word being completed
+	}
+
+	cmd := exec.Command(script, words[0], word, prev)
+	cmd.Env = append(os.Environ(), "COMP_LINE="+line, "COMP_POINT="+strconv.Itoa(len(line)))
+	out, err := cmd.Output() // waits for the script to finish
+	if err != nil && len(out) == 0 {
+		return nil
+	}
+
+	seen := map[string]bool{}
+	var matches []string
+	for _, candidate := range strings.Split(string(out), "\n") {
+		candidate = strings.TrimRight(candidate, "\r")
+		if candidate != "" && strings.HasPrefix(candidate, word) && !seen[candidate] {
+			seen[candidate] = true
+			matches = append(matches, candidate)
+		}
+	}
+	sort.Strings(matches)
+	return matches
 }
 
 // isDir reports whether path is a directory (following symbolic links).
