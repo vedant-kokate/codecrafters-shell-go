@@ -132,8 +132,10 @@ func runExternal(path string, args []string, stdout, stderr io.Writer) {
 
 // redirects holds the files a command's output should go to; "" means the terminal.
 type redirects struct {
-	stdout string // from "> file" or "1> file"
-	stderr string // from "2> file"
+	stdout       string // from "> file", "1> file", ">> file" or "1>> file"
+	stderr       string // from "2> file" or "2>> file"
+	stdoutAppend bool   // true for >> and 1>>: add to the file instead of emptying it
+	stderrAppend bool   // true for 2>>
 }
 
 // extractRedirects removes every redirect operator and its file name from
@@ -143,7 +145,16 @@ func extractRedirects(args []string) ([]string, redirects, error) {
 	var r redirects
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg != ">" && arg != "1>" && arg != "2>" {
+		var toStderr, appendMode bool
+		switch arg {
+		case ">", "1>":
+		case ">>", "1>>":
+			appendMode = true
+		case "2>":
+			toStderr = true
+		case "2>>":
+			toStderr, appendMode = true, true
+		default:
 			rest = append(rest, arg)
 			continue
 		}
@@ -151,10 +162,10 @@ func extractRedirects(args []string) ([]string, redirects, error) {
 			return nil, r, errors.New("syntax error: no file name after " + arg)
 		}
 		i++
-		if arg == "2>" {
-			r.stderr = args[i]
+		if toStderr {
+			r.stderr, r.stderrAppend = args[i], appendMode
 		} else {
-			r.stdout = args[i]
+			r.stdout, r.stdoutAppend = args[i], appendMode
 		}
 	}
 	return rest, r, nil
@@ -240,11 +251,11 @@ func main() {
 			continue
 		}
 
-		stdout, closeOut, ok := openOutput(redir.stdout, os.Stdout)
+		stdout, closeOut, ok := openOutput(redir.stdout, redir.stdoutAppend, os.Stdout)
 		if !ok {
 			continue
 		}
-		stderr, closeErr, ok := openOutput(redir.stderr, os.Stderr)
+		stderr, closeErr, ok := openOutput(redir.stderr, redir.stderrAppend, os.Stderr)
 		if !ok {
 			closeOut()
 			continue
@@ -256,13 +267,18 @@ func main() {
 }
 
 // openOutput returns the writer a command should use: the terminal stream
-// when name is "", otherwise the file name, created or emptied. The returned
+// when name is "", otherwise the file name, created if missing and then
+// either emptied or, with appendMode, added to at the end. The returned
 // function closes the file. ok is false if the file could not be opened.
-func openOutput(name string, terminal *os.File) (io.Writer, func(), bool) {
+func openOutput(name string, appendMode bool, terminal *os.File) (io.Writer, func(), bool) {
 	if name == "" {
 		return terminal, func() {}, true
 	}
-	f, err := os.Create(name)
+	flags := os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	if appendMode {
+		flags = os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	}
+	f, err := os.OpenFile(name, flags, 0o644)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, name+": "+err.Error())
 		return nil, nil, false
