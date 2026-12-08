@@ -18,6 +18,7 @@ var builtins = map[string]bool{
 	"complete": true,
 	"echo":     true,
 	"exit":     true,
+	"history":  true,
 	"jobs":     true,
 	"pwd":      true,
 	"type":     true,
@@ -231,6 +232,26 @@ func runComplete(args []string, stdout, stderr io.Writer) {
 	}
 }
 
+// history holds every non-blank line the user has entered, oldest first.
+var history []string
+
+// printHistory implements the history builtin: it lists the entered lines,
+// numbered from 1, in bash's format. "history n" lists only the last n.
+func printHistory(args []string, stdout, stderr io.Writer) {
+	start := 0
+	if len(args) > 0 {
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 0 {
+			fmt.Fprintln(stderr, "history: "+args[0]+": numeric argument required")
+			return
+		}
+		start = max(len(history)-n, 0)
+	}
+	for i := start; i < len(history); i++ {
+		fmt.Fprintf(stdout, "%5d  %s\n", i+1, history[i])
+	}
+}
+
 // runCommand runs one command, sending its standard output to stdout and
 // its error messages to stderr.
 func runCommand(fields []string, stdout, stderr io.Writer) {
@@ -266,6 +287,8 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 				fmt.Fprintln(stderr, "cd: "+dir+": "+err.Error())
 			}
 		}
+	case "history":
+		printHistory(fields[1:], stdout, stderr)
 	case "jobs":
 		reapJobs(stdout, true)
 	case "pwd":
@@ -305,6 +328,9 @@ func main() {
 		input, err := readLine(reader)
 		if err != nil && input == "" {
 			return
+		}
+		if line := strings.TrimRight(input, "\r\n"); strings.TrimSpace(line) != "" {
+			history = append(history, line)
 		}
 
 		fields, redir, err := extractRedirects(parseArgs(input))
