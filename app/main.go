@@ -18,6 +18,7 @@ var builtins = map[string]bool{
 	"complete": true,
 	"echo":     true,
 	"exit":     true,
+	"jobs":     true,
 	"pwd":      true,
 	"type":     true,
 }
@@ -265,6 +266,8 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 				fmt.Fprintln(stderr, "cd: "+dir+": "+err.Error())
 			}
 		}
+	case "jobs":
+		// No background jobs exist yet, so there is nothing to list.
 	case "pwd":
 		dir, err := os.Getwd()
 		if err != nil {
