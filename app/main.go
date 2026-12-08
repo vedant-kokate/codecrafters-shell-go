@@ -235,9 +235,40 @@ func runComplete(args []string, stdout, stderr io.Writer) {
 // history holds every non-blank line the user has entered, oldest first.
 var history []string
 
-// printHistory implements the history builtin: it lists the entered lines,
-// numbered from 1, in bash's format. "history n" lists only the last n.
+// historySaved counts the history entries already written to a file by
+// "history -a" or "history -w", so that -a adds only newer ones.
+var historySaved int
+
+// printHistory implements the history builtin:
+//
+//	history          lists the entered lines, numbered from 1, in bash's format
+//	history n        lists only the last n
+//	history -r file  adds the file's lines (blank ones skipped) to the history
+//	history -w file  writes the whole history to the file, one line each
+//	history -a file  adds the lines entered since the last -a or -w to the file
 func printHistory(args []string, stdout, stderr io.Writer) {
+	if len(args) > 0 && (args[0] == "-r" || args[0] == "-w" || args[0] == "-a") {
+		if len(args) < 2 {
+			fmt.Fprintln(stderr, "history: "+args[0]+": file name required")
+			return
+		}
+		var err error
+		switch args[0] {
+		case "-r":
+			err = readHistoryFile(args[1])
+		case "-w":
+			err = writeHistoryFile(args[1], history, os.O_TRUNC)
+			historySaved = len(history)
+		case "-a":
+			err = writeHistoryFile(args[1], history[min(historySaved, len(history)):], os.O_APPEND)
+			historySaved = len(history)
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "history: "+args[1]+": "+err.Error())
+		}
+		return
+	}
+
 	start := 0
 	if len(args) > 0 {
 		n, err := strconv.Atoi(args[0])
@@ -250,6 +281,35 @@ func printHistory(args []string, stdout, stderr io.Writer) {
 	for i := start; i < len(history); i++ {
 		fmt.Fprintf(stdout, "%5d  %s\n", i+1, history[i])
 	}
+}
+
+// readHistoryFile adds each non-blank line of the file to the history.
+func readHistoryFile(name string) error {
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) != "" {
+			history = append(history, line)
+		}
+	}
+	return nil
+}
+
+// writeHistoryFile writes lines to the file, each followed by a newline,
+// creating the file if needed. mode is os.O_TRUNC to replace the file's
+// contents or os.O_APPEND to add to them.
+func writeHistoryFile(name string, lines []string, mode int) error {
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|mode, 0o644)
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
+		fmt.Fprintln(f, line)
+	}
+	return f.Close()
 }
 
 // runCommand runs one command, sending its standard output to stdout and
