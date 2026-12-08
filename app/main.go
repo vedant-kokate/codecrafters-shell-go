@@ -175,6 +175,51 @@ func extractRedirects(args []string) ([]string, redirects, error) {
 	return rest, r, nil
 }
 
+// completers maps a command name to the completer script registered for it
+// with "complete -C script name".
+var completers = map[string]string{}
+
+// runComplete implements the complete builtin:
+//
+//	complete -C script name...  registers script as the completer for each name
+//	complete -p name...         prints how each name's completion is registered
+func runComplete(args []string, stdout, stderr io.Writer) {
+	printMode := false
+	script := ""
+	var names []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-p":
+			printMode = true
+		case "-C":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "complete: -C: option requires an argument")
+				return
+			}
+			i++
+			script = args[i]
+		default:
+			names = append(names, args[i])
+		}
+	}
+
+	if printMode {
+		for _, name := range names {
+			if s, ok := completers[name]; ok {
+				fmt.Fprintf(stdout, "complete -C '%s' %s\n", s, name)
+			} else {
+				fmt.Fprintln(stderr, "complete: "+name+": no completion specification")
+			}
+		}
+		return
+	}
+	if script != "" {
+		for _, name := range names {
+			completers[name] = script
+		}
+	}
+}
+
 // runCommand runs one command, sending its standard output to stdout and
 // its error messages to stderr.
 func runCommand(fields []string, stdout, stderr io.Writer) {
@@ -189,7 +234,7 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 		}
 		os.Exit(code)
 	case "complete":
-		// Recognised so that type reports it; registering completions comes later.
+		runComplete(fields[1:], stdout, stderr)
 	case "echo":
 		fmt.Fprintln(stdout, strings.Join(fields[1:], " "))
 	case "cd":
