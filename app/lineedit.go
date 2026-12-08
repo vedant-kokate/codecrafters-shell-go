@@ -59,9 +59,11 @@ func readLine(reader *bufio.Reader) (string, error) {
 
 // complete handles <TAB>. If the line so far is the start of exactly one
 // command's name (a builtin or a program in PATH), the rest of the name and
-// a space are added and shown. If several names match, the first <TAB> rings
-// the terminal bell and the second lists them all, then shows the prompt and
-// the line again. With no match, the bell rings.
+// a space are added and shown. If several names match and all of them start
+// with more than was typed, that shared part is added (without a space).
+// Otherwise, with several matches, the first <TAB> rings the terminal bell
+// and the second lists them all, then shows the prompt and the line again.
+// With no match, the bell rings.
 func complete(buf []rune, secondTab bool) []rune {
 	line := string(buf)
 	var matches []string
@@ -69,6 +71,14 @@ func complete(buf []rune, secondTab bool) []rune {
 		matches = commandsWithPrefix(line)
 	}
 
+	if len(matches) > 1 {
+		// Fill in as much as all the matches share, if that adds anything.
+		if prefix := longestCommonPrefix(matches); len(prefix) > len(line) {
+			suffix := prefix[len(line):]
+			fmt.Print(suffix)
+			return append(buf, []rune(suffix)...)
+		}
+	}
 	if len(matches) > 1 && secondTab {
 		fmt.Print("\n" + strings.Join(matches, "  ") + "\n$ " + line)
 		return buf
@@ -80,6 +90,17 @@ func complete(buf []rune, secondTab bool) []rune {
 	suffix := matches[0][len(line):] + " "
 	fmt.Print(suffix)
 	return append(buf, []rune(suffix)...)
+}
+
+// longestCommonPrefix returns the longest text that every name starts with.
+func longestCommonPrefix(names []string) string {
+	prefix := names[0]
+	for _, name := range names[1:] {
+		for !strings.HasPrefix(name, prefix) {
+			prefix = prefix[:len(prefix)-1]
+		}
+	}
+	return prefix
 }
 
 // commandsWithPrefix returns, sorted and without duplicates, the names of
