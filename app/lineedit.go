@@ -26,11 +26,14 @@ func readLine(reader *bufio.Reader) (string, error) {
 	defer restore()
 
 	var buf []rune
+	lastWasTab := false // true when the previous key was also <TAB>
 	for {
 		r, _, err := reader.ReadRune()
 		if err != nil {
 			return string(buf), err
 		}
+		secondTab := r == '\t' && lastWasTab
+		lastWasTab = r == '\t' && !secondTab // a third <TAB> starts over
 		switch {
 		case r == '\n' || r == '\r':
 			fmt.Print("\n")
@@ -46,7 +49,7 @@ func readLine(reader *bufio.Reader) (string, error) {
 				fmt.Print("\b \b")
 			}
 		case r == '\t':
-			buf = complete(buf)
+			buf = complete(buf, secondTab)
 		case r >= ' ':
 			buf = append(buf, r)
 			fmt.Print(string(r))
@@ -56,15 +59,20 @@ func readLine(reader *bufio.Reader) (string, error) {
 
 // complete handles <TAB>. If the line so far is the start of exactly one
 // command's name (a builtin or a program in PATH), the rest of the name and
-// a space are added and shown; otherwise the terminal bell rings and the line
-// is unchanged.
-func complete(buf []rune) []rune {
+// a space are added and shown. If several names match, the first <TAB> rings
+// the terminal bell and the second lists them all, then shows the prompt and
+// the line again. With no match, the bell rings.
+func complete(buf []rune, secondTab bool) []rune {
 	line := string(buf)
 	var matches []string
 	if !strings.ContainsAny(line, " \t") { // only the command name is completed
 		matches = commandsWithPrefix(line)
 	}
 
+	if len(matches) > 1 && secondTab {
+		fmt.Print("\n" + strings.Join(matches, "  ") + "\n$ " + line)
+		return buf
+	}
 	if len(matches) != 1 {
 		fmt.Print("\a")
 		return buf
