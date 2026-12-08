@@ -20,6 +20,43 @@ var builtins = map[string]bool{
 	"type": true,
 }
 
+// parseArgs splits a command line into arguments. Unquoted spaces and tabs
+// separate arguments; text inside single quotes is taken literally; quoted
+// and unquoted pieces that touch are joined into one argument.
+func parseArgs(line string) []string {
+	var args []string
+	var current strings.Builder
+	inArg := false    // true once the current argument has begun, even if empty ('')
+	inSingle := false // true between a pair of single quotes
+
+	for _, r := range line {
+		switch {
+		case inSingle:
+			if r == '\'' {
+				inSingle = false
+			} else {
+				current.WriteRune(r)
+			}
+		case r == '\'':
+			inSingle = true
+			inArg = true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if inArg {
+				args = append(args, current.String())
+				current.Reset()
+				inArg = false
+			}
+		default:
+			current.WriteRune(r)
+			inArg = true
+		}
+	}
+	if inArg {
+		args = append(args, current.String())
+	}
+	return args
+}
+
 // findExecutable searches the directories in PATH, in order, for an
 // executable file called name and returns its full path.
 func findExecutable(name string) (string, bool) {
@@ -67,7 +104,7 @@ func main() {
 			return
 		}
 
-		fields := strings.Fields(input)
+		fields := parseArgs(input)
 		if len(fields) == 0 {
 			continue
 		}
