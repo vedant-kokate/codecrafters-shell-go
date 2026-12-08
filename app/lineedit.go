@@ -57,39 +57,89 @@ func readLine(reader *bufio.Reader) (string, error) {
 	}
 }
 
-// complete handles <TAB>. If the line so far is the start of exactly one
-// command's name (a builtin or a program in PATH), the rest of the name and
-// a space are added and shown. If several names match and all of them start
-// with more than was typed, that shared part is added (without a space).
-// Otherwise, with several matches, the first <TAB> rings the terminal bell
-// and the second lists them all, then shows the prompt and the line again.
-// With no match, the bell rings.
+// complete handles <TAB> for the word being typed (the text after the last
+// space). The first word is completed as a command name (a builtin or a
+// program in PATH); later words are completed as file names.
+//
+// With exactly one match, the rest of it is added, followed by a space (or by
+// "/" for a directory). If several names match and all of them start with
+// more than was typed, that shared part is added. Otherwise, with several
+// matches, the first <TAB> rings the terminal bell and the second lists them
+// all, then shows the prompt and the line again. With no match, the bell rings.
 func complete(buf []rune, secondTab bool) []rune {
 	line := string(buf)
+	start := strings.LastIndexAny(line, " \t") + 1
+	word := line[start:]
+	isCommand := start == 0
+
 	var matches []string
-	if !strings.ContainsAny(line, " \t") { // only the command name is completed
-		matches = commandsWithPrefix(line)
+	if isCommand {
+		matches = commandsWithPrefix(word)
+	} else {
+		matches = filesWithPrefix(word)
 	}
 
 	if len(matches) > 1 {
 		// Fill in as much as all the matches share, if that adds anything.
-		if prefix := longestCommonPrefix(matches); len(prefix) > len(line) {
-			suffix := prefix[len(line):]
+		if prefix := longestCommonPrefix(matches); len(prefix) > len(word) {
+			suffix := prefix[len(word):]
 			fmt.Print(suffix)
 			return append(buf, []rune(suffix)...)
 		}
 	}
 	if len(matches) > 1 && secondTab {
-		fmt.Print("\n" + strings.Join(matches, "  ") + "\n$ " + line)
+		names := make([]string, len(matches))
+		for i, m := range matches {
+			names[i] = m[strings.LastIndex(m, "/")+1:] // list names without their folder
+		}
+		fmt.Print("\n" + strings.Join(names, "  ") + "\n$ " + line)
 		return buf
 	}
 	if len(matches) != 1 {
 		fmt.Print("\a")
 		return buf
 	}
-	suffix := matches[0][len(line):] + " "
+
+	suffix := matches[0][len(word):] + " "
+	if !isCommand {
+		if info, err := os.Stat(matches[0]); err == nil && info.IsDir() {
+			suffix = matches[0][len(word):] + "/"
+		}
+	}
 	fmt.Print(suffix)
 	return append(buf, []rune(suffix)...)
+}
+
+// filesWithPrefix returns, sorted, the paths of files and directories that
+// start with word. A word containing "/" is looked up in that folder (for
+// example "src/ma" searches src/ for names starting with "ma"); otherwise the
+// current directory is searched. Hidden names are only offered when the word's
+// last part itself starts with ".".
+func filesWithPrefix(word string) []string {
+	dir, base := "", word
+	if i := strings.LastIndex(word, "/"); i >= 0 {
+		dir, base = word[:i+1], word[i+1:]
+	}
+	readDir := dir
+	if readDir == "" {
+		readDir = "."
+	}
+	entries, err := os.ReadDir(readDir)
+	if err != nil {
+		return nil
+	}
+
+	var matches []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".") {
+			continue
+		}
+		if strings.HasPrefix(name, base) {
+			matches = append(matches, dir+name)
+		}
+	}
+	return matches // os.ReadDir already returns names in sorted order
 }
 
 // longestCommonPrefix returns the longest text that every name starts with.
