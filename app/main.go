@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -111,12 +112,12 @@ func findExecutable(name string) (string, bool) {
 
 // runExternal runs the program at path and waits for it to finish.
 // args[0] is passed as the program name, exactly as the user typed it.
-func runExternal(path string, args []string) {
+func runExternal(path string, args []string, stdout io.Writer) {
 	cmd := &exec.Cmd{
 		Path:   path,
 		Args:   args,
 		Stdin:  os.Stdin,
-		Stdout: os.Stdout,
+		Stdout: stdout,
 		Stderr: os.Stderr,
 	}
 	if err := cmd.Run(); err != nil {
@@ -126,6 +127,82 @@ func runExternal(path string, args []string) {
 			fmt.Fprintln(os.Stderr, args[0]+": "+err.Error())
 		}
 		// A non-zero exit status is the program's own business.
+	}
+}
+
+// extractRedirect removes a "> file" or "1> file" from args and returns the
+// remaining args and the file name ("" when there is no redirect).
+func extractRedirect(args []string) ([]string, string, error) {
+	for i, arg := range args {
+		if arg != ">" && arg != "1>" {
+			continue
+		}
+		if i+1 >= len(args) {
+			return nil, "", errors.New("syntax error: no file name after " + arg)
+		}
+		rest := append(append([]string{}, args[:i]...), args[i+2:]...)
+		return rest, args[i+1], nil
+	}
+	return args, "", nil
+}
+
+// runCommand runs one command, sending its standard output to stdout.
+// Error messages always go to the terminal (os.Stderr).
+func runCommand(fields []string, stdout io.Writer) {
+	command := fields[0]
+	switch command {
+	case "exit":
+		code := 0
+		if len(fields) > 1 {
+			if n, err := strconv.Atoi(fields[1]); err == nil {
+				code = n
+			}
+		}
+		os.Exit(code)
+	case "echo":
+		fmt.Fprintln(stdout, strings.Join(fields[1:], " "))
+	case "cd":
+		dir := "~"
+		if len(fields) > 1 {
+			dir = fields[1]
+		}
+		target := dir
+		if dir == "~" {
+			target = os.Getenv("HOME")
+		} else if strings.HasPrefix(dir, "~/") {
+			target = filepath.Join(os.Getenv("HOME"), dir[2:])
+		}
+		if err := os.Chdir(target); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				fmt.Fprintln(os.Stderr, "cd: "+dir+": No such file or directory")
+			} else {
+				fmt.Fprintln(os.Stderr, "cd: "+dir+": "+err.Error())
+			}
+		}
+	case "pwd":
+		dir, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "pwd: "+err.Error())
+			return
+		}
+		fmt.Fprintln(stdout, dir)
+	case "type":
+		for _, name := range fields[1:] {
+			if builtins[name] {
+				fmt.Fprintln(stdout, name+" is a shell builtin")
+			} else if path, ok := findExecutable(name); ok {
+				fmt.Fprintln(stdout, name+" is "+path)
+			} else {
+				fmt.Fprintln(os.Stderr, name+": not found")
+			}
+		}
+	default:
+		path, ok := findExecutable(command)
+		if !ok {
+			fmt.Fprintln(os.Stderr, command+": command not found")
+			return
+		}
+		runExternal(path, fields, stdout)
 	}
 }
 
@@ -140,65 +217,27 @@ func main() {
 			return
 		}
 
-		fields := parseArgs(input)
+		fields, outFile, err := extractRedirect(parseArgs(input))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
 		if len(fields) == 0 {
 			continue
 		}
 
-		command := fields[0]
-		switch command {
-		case "exit":
-			code := 0
-			if len(fields) > 1 {
-				if n, err := strconv.Atoi(fields[1]); err == nil {
-					code = n
-				}
-			}
-			os.Exit(code)
-		case "echo":
-			fmt.Println(strings.Join(fields[1:], " "))
-		case "cd":
-			dir := "~"
-			if len(fields) > 1 {
-				dir = fields[1]
-			}
-			target := dir
-			if dir == "~" {
-				target = os.Getenv("HOME")
-			} else if strings.HasPrefix(dir, "~/") {
-				target = filepath.Join(os.Getenv("HOME"), dir[2:])
-			}
-			if err := os.Chdir(target); err != nil {
-				if errors.Is(err, fs.ErrNotExist) {
-					fmt.Fprintln(os.Stderr, "cd: "+dir+": No such file or directory")
-				} else {
-					fmt.Fprintln(os.Stderr, "cd: "+dir+": "+err.Error())
-				}
-			}
-		case "pwd":
-			dir, err := os.Getwd()
-			if err != nil {
-				fmt.Fprintln(os.Stderr, "pwd: "+err.Error())
-				continue
-			}
-			fmt.Println(dir)
-		case "type":
-			for _, name := range fields[1:] {
-				if builtins[name] {
-					fmt.Println(name + " is a shell builtin")
-				} else if path, ok := findExecutable(name); ok {
-					fmt.Println(name + " is " + path)
-				} else {
-					fmt.Println(name + ": not found")
-				}
-			}
-		default:
-			path, ok := findExecutable(command)
-			if !ok {
-				fmt.Println(command + ": command not found")
-				continue
-			}
-			runExternal(path, fields)
+		if outFile == "" {
+			runCommand(fields, os.Stdout)
+			continue
 		}
+
+		// Create the file, or empty it if it already exists.
+		f, err := os.Create(outFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, outFile+": "+err.Error())
+			continue
+		}
+		runCommand(fields, f)
+		f.Close()
 	}
 }
