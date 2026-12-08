@@ -16,6 +16,7 @@ import (
 var builtins = map[string]bool{
 	"cd":       true,
 	"complete": true,
+	"declare":  true,
 	"echo":     true,
 	"exit":     true,
 	"history":  true,
@@ -324,6 +325,52 @@ func saveHistoryOnExit() {
 	}
 }
 
+// shellVars holds the variables set with declare.
+var shellVars = map[string]string{}
+
+// runDeclare implements the declare builtin:
+//
+//	declare name=value...  sets each variable ("declare name" sets it to "")
+//	declare -p name...     prints each variable as declare -- name="value"
+func runDeclare(args []string, stdout, stderr io.Writer) {
+	if len(args) > 0 && args[0] == "-p" {
+		for _, name := range args[1:] {
+			value, ok := shellVars[name]
+			if !ok {
+				fmt.Fprintln(stderr, "declare: "+name+": not found")
+				continue
+			}
+			// Inside double quotes, " \ $ and ` need a backslash, as bash prints them.
+			escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`, "`", "\\`").Replace(value)
+			fmt.Fprintf(stdout, "declare -- %s=\"%s\"\n", name, escaped)
+		}
+		return
+	}
+	for _, arg := range args {
+		name, value, _ := strings.Cut(arg, "=")
+		if !isValidName(name) {
+			fmt.Fprintln(stderr, "declare: `"+arg+"': not a valid identifier")
+			continue
+		}
+		shellVars[name] = value
+	}
+}
+
+// isValidName reports whether name can be a variable name: letters, digits
+// and underscores, not starting with a digit.
+func isValidName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		isLetter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		if !isLetter && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 // runCommand runs one command, sending its standard output to stdout and
 // its error messages to stderr.
 func runCommand(fields []string, stdout, stderr io.Writer) {
@@ -340,6 +387,8 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 		os.Exit(code)
 	case "complete":
 		runComplete(fields[1:], stdout, stderr)
+	case "declare":
+		runDeclare(fields[1:], stdout, stderr)
 	case "echo":
 		fmt.Fprintln(stdout, strings.Join(fields[1:], " "))
 	case "cd":
