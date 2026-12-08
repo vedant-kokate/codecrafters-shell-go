@@ -85,11 +85,17 @@ func main() {
 		case "echo":
 			fmt.Println(strings.Join(fields[1:], " "))
 		case "cd":
-			if len(fields) < 2 {
-				continue
+			dir := "~"
+			if len(fields) > 1 {
+				dir = fields[1]
 			}
-			dir := fields[1]
-			if err := os.Chdir(dir); err != nil {
+			target := dir
+			if dir == "~" {
+				target = os.Getenv("HOME")
+			} else if strings.HasPrefix(dir, "~/") {
+				target = filepath.Join(os.Getenv("HOME"), dir[2:])
+			}
+			if err := os.Chdir(target); err != nil {
 				if errors.Is(err, fs.ErrNotExist) {
 					fmt.Fprintln(os.Stderr, "cd: "+dir+": No such file or directory")
 				} else {
