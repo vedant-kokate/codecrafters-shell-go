@@ -14,11 +14,12 @@ import (
 )
 
 var builtins = map[string]bool{
-	"cd":   true,
-	"echo": true,
-	"exit": true,
-	"pwd":  true,
-	"type": true,
+	"cd":       true,
+	"complete": true,
+	"echo":     true,
+	"exit":     true,
+	"pwd":      true,
+	"type":     true,
 }
 
 // parseArgs splits a command line into arguments. Unquoted spaces and tabs
@@ -187,6 +188,8 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 			}
 		}
 		os.Exit(code)
+	case "complete":
+		// Recognised so that type reports it; registering completions comes later.
 	case "echo":
 		fmt.Fprintln(stdout, strings.Join(fields[1:], " "))
 	case "cd":
