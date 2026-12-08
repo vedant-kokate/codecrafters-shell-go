@@ -312,6 +312,18 @@ func writeHistoryFile(name string, lines []string, mode int) error {
 	return f.Close()
 }
 
+// saveHistoryOnExit writes the whole history (including what was loaded at
+// startup) to $HISTFILE, if it is set, as bash does when the shell exits.
+func saveHistoryOnExit() {
+	name := os.Getenv("HISTFILE")
+	if name == "" {
+		return
+	}
+	if err := writeHistoryFile(name, history, os.O_TRUNC); err != nil {
+		fmt.Fprintln(os.Stderr, "history: "+name+": "+err.Error())
+	}
+}
+
 // runCommand runs one command, sending its standard output to stdout and
 // its error messages to stderr.
 func runCommand(fields []string, stdout, stderr io.Writer) {
@@ -324,6 +336,7 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 				code = n
 			}
 		}
+		saveHistoryOnExit()
 		os.Exit(code)
 	case "complete":
 		runComplete(fields[1:], stdout, stderr)
@@ -381,12 +394,20 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 func main() {
 	reader := bufio.NewReader(os.Stdin)
 
+	// Start with the history saved in $HISTFILE, if it is set and readable.
+	if name := os.Getenv("HISTFILE"); name != "" {
+		if readHistoryFile(name) == nil {
+			historySaved = len(history) // already in the file, so -a skips them
+		}
+	}
+
 	for {
 		reapJobs(os.Stdout, false) // report background jobs that finished since the last prompt
 		fmt.Print("$ ")
 
 		input, err := readLine(reader)
 		if err != nil && input == "" {
+			saveHistoryOnExit() // end of input (Ctrl-D) also exits the shell
 			return
 		}
 		if line := strings.TrimRight(input, "\r\n"); strings.TrimSpace(line) != "" {
