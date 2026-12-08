@@ -299,6 +299,7 @@ func main() {
 	reader := bufio.NewReader(os.Stdin)
 
 	for {
+		reapJobs(os.Stdout) // report background jobs that finished since the last prompt
 		fmt.Print("$ ")
 
 		input, err := readLine(reader)
