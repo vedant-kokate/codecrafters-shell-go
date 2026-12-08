@@ -34,6 +34,8 @@ func main() {
 				}
 			}
 			os.Exit(code)
+		case "echo":
+			fmt.Println(strings.Join(fields[1:], " "))
 		default:
 			fmt.Println(command + ": command not found")
 		}
