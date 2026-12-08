@@ -237,7 +237,7 @@ func main() {
 	for {
 		fmt.Print("$ ")
 
-		input, err := reader.ReadString('\n')
+		input, err := readLine(reader)
 		if err != nil && input == "" {
 			return
 		}
