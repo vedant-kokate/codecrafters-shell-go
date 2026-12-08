@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -54,19 +55,15 @@ func readLine(reader *bufio.Reader) (string, error) {
 }
 
 // complete handles <TAB>. If the line so far is the start of exactly one
-// builtin's name, the rest of the name and a space are added and shown;
-// otherwise the terminal bell rings and the line is unchanged.
+// command's name (a builtin or a program in PATH), the rest of the name and
+// a space are added and shown; otherwise the terminal bell rings and the line
+// is unchanged.
 func complete(buf []rune) []rune {
 	line := string(buf)
 	var matches []string
 	if !strings.ContainsAny(line, " \t") { // only the command name is completed
-		for name := range builtins {
-			if strings.HasPrefix(name, line) {
-				matches = append(matches, name)
-			}
-		}
+		matches = commandsWithPrefix(line)
 	}
-	sort.Strings(matches)
 
 	if len(matches) != 1 {
 		fmt.Print("\a")
@@ -75,6 +72,36 @@ func complete(buf []rune) []rune {
 	suffix := matches[0][len(line):] + " "
 	fmt.Print(suffix)
 	return append(buf, []rune(suffix)...)
+}
+
+// commandsWithPrefix returns, sorted and without duplicates, the names of
+// builtins and of executable files in PATH that start with prefix.
+func commandsWithPrefix(prefix string) []string {
+	seen := map[string]bool{}
+	for name := range builtins {
+		if strings.HasPrefix(name, prefix) {
+			seen[name] = true
+		}
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue // missing or unreadable directory
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, prefix) && !seen[name] && isExecutable(filepath.Join(dir, name)) {
+				seen[name] = true
+			}
+		}
+	}
+
+	matches := make([]string, 0, len(seen))
+	for name := range seen {
+		matches = append(matches, name)
+	}
+	sort.Strings(matches)
+	return matches
 }
 
 // enableRawMode switches the terminal to deliver each key press immediately,

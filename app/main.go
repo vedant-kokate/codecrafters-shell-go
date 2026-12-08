@@ -99,15 +99,18 @@ func parseArgs(line string) []string {
 func findExecutable(name string) (string, bool) {
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		path := filepath.Join(dir, name)
-		info, err := os.Stat(path)
-		if err != nil {
-			continue // missing file or missing directory
-		}
-		if info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+		if isExecutable(path) {
 			return path, true
 		}
 	}
 	return "", false
+}
+
+// isExecutable reports whether path is a regular file with execute permission.
+// A missing file, or a file in a missing directory, is simply not executable.
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
 // runExternal runs the program at path and waits for it to finish.
