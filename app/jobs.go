@@ -38,6 +38,38 @@ func addJob(pid int, command string) *job {
 	return j
 }
 
+// listJobs implements the jobs builtin, printing one line per job, oldest
+// first, in bash's format:
+//
+//	[1]-  Running                 sleep 10 &
+//	[2]+  Done                    sleep 1
+//
+// "+" marks the most recent job and "-" the one before it. The status is
+// padded to 24 characters. Finished jobs are shown once as Done (without the
+// "&", like bash) and then forgotten.
+func listJobs(w io.Writer) {
+	jobsMu.Lock()
+	defer jobsMu.Unlock()
+
+	var remaining []*job
+	for i, j := range jobs {
+		marker := " "
+		switch i {
+		case len(jobs) - 1:
+			marker = "+"
+		case len(jobs) - 2:
+			marker = "-"
+		}
+		if j.done {
+			fmt.Fprintf(w, "[%d]%s  %-24s%s\n", j.id, marker, "Done", j.command)
+		} else {
+			fmt.Fprintf(w, "[%d]%s  %-24s%s &\n", j.id, marker, "Running", j.command)
+			remaining = append(remaining, j)
+		}
+	}
+	jobs = remaining
+}
+
 // startJob starts a program in the background, prints its job number and
 // process ID, and returns without waiting. cleanup runs once the program has
 // finished (it closes any redirect files). Builtins are run in the foreground.

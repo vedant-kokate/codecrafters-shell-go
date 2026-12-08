@@ -267,7 +267,7 @@ func runCommand(fields []string, stdout, stderr io.Writer) {
 			}
 		}
 	case "jobs":
-		// No background jobs exist yet, so there is nothing to list.
+		listJobs(stdout)
 	case "pwd":
 		dir, err := os.Getwd()
 		if err != nil {
