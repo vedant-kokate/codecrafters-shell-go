@@ -21,13 +21,15 @@ var builtins = map[string]bool{
 }
 
 // parseArgs splits a command line into arguments. Unquoted spaces and tabs
-// separate arguments; text inside single quotes is taken literally; quoted
-// and unquoted pieces that touch are joined into one argument.
+// separate arguments; text inside single or double quotes is taken literally
+// (each kind of quote is ordinary text inside the other); quoted and unquoted
+// pieces that touch are joined into one argument.
 func parseArgs(line string) []string {
 	var args []string
 	var current strings.Builder
 	inArg := false    // true once the current argument has begun, even if empty ('')
 	inSingle := false // true between a pair of single quotes
+	inDouble := false // true between a pair of double quotes
 
 	for _, r := range line {
 		switch {
@@ -37,8 +39,17 @@ func parseArgs(line string) []string {
 			} else {
 				current.WriteRune(r)
 			}
+		case inDouble:
+			if r == '"' {
+				inDouble = false
+			} else {
+				current.WriteRune(r)
+			}
 		case r == '\'':
 			inSingle = true
+			inArg = true
+		case r == '"':
+			inDouble = true
 			inArg = true
 		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
 			if inArg {
