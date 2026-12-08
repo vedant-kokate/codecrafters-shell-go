@@ -311,6 +311,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			continue
 		}
+		background := false // a final "&" runs the command without waiting for it
+		if n := len(fields); n > 0 && fields[n-1] == "&" {
+			background = true
+			fields = fields[:n-1]
+		}
 		if len(fields) == 0 {
 			continue
 		}
@@ -324,9 +329,16 @@ func main() {
 			closeOut()
 			continue
 		}
+		closeFiles := func() {
+			closeOut()
+			closeErr()
+		}
+		if background {
+			startJob(fields, stdout, stderr, closeFiles)
+			continue
+		}
 		runCommand(fields, stdout, stderr)
-		closeOut()
-		closeErr()
+		closeFiles()
 	}
 }
 
