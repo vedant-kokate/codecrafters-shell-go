@@ -32,8 +32,8 @@ func readLine(reader *bufio.Reader) (string, error) {
 		if err != nil {
 			return string(buf), err
 		}
-		secondTab := r == '\t' && lastWasTab
-		lastWasTab = r == '\t' && !secondTab // a third <TAB> starts over
+		secondTab := r == '\t' && lastWasTab // the second <TAB> in a row, or later
+		lastWasTab = r == '\t'
 		switch {
 		case r == '\n' || r == '\r':
 			fmt.Print("\n")
@@ -64,8 +64,9 @@ func readLine(reader *bufio.Reader) (string, error) {
 // With exactly one match, the rest of it is added, followed by a space (or by
 // "/" for a directory). If several names match and all of them start with
 // more than was typed, that shared part is added. Otherwise, with several
-// matches, the first <TAB> rings the terminal bell and the second lists them
-// all, then shows the prompt and the line again. With no match, the bell rings.
+// matches, the first <TAB> rings the terminal bell and each further <TAB>
+// lists them all (directories with a trailing "/"), then shows the prompt and
+// the line again. With no match, the bell rings.
 func complete(buf []rune, secondTab bool) []rune {
 	line := string(buf)
 	start := strings.LastIndexAny(line, " \t") + 1
@@ -91,6 +92,9 @@ func complete(buf []rune, secondTab bool) []rune {
 		names := make([]string, len(matches))
 		for i, m := range matches {
 			names[i] = m[strings.LastIndex(m, "/")+1:] // list names without their folder
+			if !isCommand && isDir(m) {
+				names[i] += "/"
+			}
 		}
 		fmt.Print("\n" + strings.Join(names, "  ") + "\n$ " + line)
 		return buf
@@ -101,13 +105,17 @@ func complete(buf []rune, secondTab bool) []rune {
 	}
 
 	suffix := matches[0][len(word):] + " "
-	if !isCommand {
-		if info, err := os.Stat(matches[0]); err == nil && info.IsDir() {
-			suffix = matches[0][len(word):] + "/"
-		}
+	if !isCommand && isDir(matches[0]) {
+		suffix = matches[0][len(word):] + "/"
 	}
 	fmt.Print(suffix)
 	return append(buf, []rune(suffix)...)
+}
+
+// isDir reports whether path is a directory (following symbolic links).
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // filesWithPrefix returns, sorted, the paths of files and directories that
