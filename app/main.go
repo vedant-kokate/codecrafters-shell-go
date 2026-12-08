@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,6 +31,26 @@ func findExecutable(name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// runExternal runs the program at path and waits for it to finish.
+// args[0] is passed as the program name, exactly as the user typed it.
+func runExternal(path string, args []string) {
+	cmd := &exec.Cmd{
+		Path:   path,
+		Args:   args,
+		Stdin:  os.Stdin,
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
+	}
+	if err := cmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			// The program could not be started at all.
+			fmt.Fprintln(os.Stderr, args[0]+": "+err.Error())
+		}
+		// A non-zero exit status is the program's own business.
+	}
 }
 
 func main() {
@@ -70,7 +92,12 @@ func main() {
 				}
 			}
 		default:
-			fmt.Println(command + ": command not found")
+			path, ok := findExecutable(command)
+			if !ok {
+				fmt.Println(command + ": command not found")
+				continue
+			}
+			runExternal(path, fields)
 		}
 	}
 }
