@@ -8,6 +8,12 @@ import (
 	"strings"
 )
 
+var builtins = map[string]bool{
+	"echo": true,
+	"exit": true,
+	"type": true,
+}
+
 func main() {
 	reader := bufio.NewReader(os.Stdin)
 
@@ -36,6 +42,14 @@ func main() {
 			os.Exit(code)
 		case "echo":
 			fmt.Println(strings.Join(fields[1:], " "))
+		case "type":
+			for _, name := range fields[1:] {
+				if builtins[name] {
+					fmt.Println(name + " is a shell builtin")
+				} else {
+					fmt.Println(name + ": not found")
+				}
+			}
 		default:
 			fmt.Println(command + ": command not found")
 		}
